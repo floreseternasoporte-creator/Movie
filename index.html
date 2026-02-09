@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Atenis</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Fuente Inter (Estilo Uber) -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;900&display=swap" rel="stylesheet">
+
+    <!-- Estilos Personalizados y Animaciones -->
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0a0a0a;
+            color: #e5e5e5;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* Ocultar scrollbar pero permitir scroll */
+        .scrollbar-hide::-webkit-scrollbar {
+            display: none;
+        }
+        .scrollbar-hide {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        /* Animaciones */
+        .animate-fade-in { animation: fade-in 0.4s ease-out; }
+        @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+        .animate-slide-up { animation: slide-up 0.35s cubic-bezier(0.16, 1, 0.3, 1); }
+        @keyframes slide-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+
+        .animate-spin-slow { animation: spin 3s linear infinite; }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+
+        .animate-bounce-custom { animation: bounce-custom 1.5s infinite ease-in-out both; }
+        @keyframes bounce-custom {
+            0%, 80%, 100% { transform: scale(0); } 
+            40% { transform: scale(1); }
+        }
+
+        .animate-expand-width { animation: expand-width 1.5s ease-out forwards; animation-delay: 0.5s; }
+        @keyframes expand-width { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+        
+        .animate-pulse-fast { animation: pulse-fast 2s ease-out; }
+        @keyframes pulse-fast {
+            0% { opacity: 0; transform: scale(0.9); }
+            50% { opacity: 1; transform: scale(1); }
+            100% { opacity: 1; transform: scale(1); }
+        }
+
+        /* Área segura para móviles (iPhone X+) */
+        .safe-area-bottom {
+            padding-bottom: env(safe-area-inset-bottom);
+        }
+    </style>
+
+    <!-- Import Map para React y Lucide -->
+    <script type="importmap">
+    {
+        "imports": {
+            "react": "https://esm.sh/react@18.2.0",
+            "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+            "lucide-react": "https://esm.sh/lucide-react@0.263.1"
+        }
+    }
+    </script>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="module">
+        import React, { useState, useRef, useEffect } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { Home, Search, List, Play, Pause, ChevronLeft, RotateCcw, Maximize, X, ArrowLeft, MoreHorizontal, Clock, Star, AlertTriangle, CheckCircle, ChevronRight, Info } from 'lucide-react';
+
+        // --- BASE DE DATOS ---
+        const MOVIES_DB = [
+            {
+                id: 100,
+                title: "Sismo",
+                description: "Cuando la tierra comienza a temblar, el caos se apodera de la ciudad. Una historia de supervivencia extrema donde cada segundo cuenta.",
+                category: "Catástrofe",
+                year: 2025,
+                rating: "5.0",
+                image: "https://i.ibb.co/0ymm5Rk6/IMG-8623.jpg",
+                // Link raw=1 para streaming directo
+                videoUrl: "https://www.dropbox.com/scl/fi/kjg4qfh4x2yzpsiaefj68/copy_DFD471BB-BA36-4D07-859D-5075DF57EED5.mov?rlkey=8m10u7qyvvbf6xoe8gnnnwehi&st=hfzaafmg&raw=1",
+                featured: true
+            }
+        ];
+
+        // --- GESTIÓN DE PROGRESO LOCAL ---
+        const saveProgress = (movieId, time, duration) => {
+            try {
+                const history = JSON.parse(localStorage.getItem('atenis_history') || '{}');
+                history[movieId] = { 
+                    time, 
+                    duration, 
+                    lastWatched: Date.now(),
+                    percentage: duration > 0 ? (time / duration) * 100 : 0
+                };
+                localStorage.setItem('atenis_history', JSON.stringify(history));
+            } catch (e) {
+                console.error("Error saving progress", e);
+            }
+        };
+
+        const getProgress = (movieId) => {
+            try {
+                const history = JSON.parse(localStorage.getItem('atenis_history') || '{}');
+                return history[movieId] || { time: 0, percentage: 0 };
+            } catch (e) {
+                return { time: 0, percentage: 0 };
+            }
+        };
+
+        const getAllHistory = () => {
+            try {
+                const history = JSON.parse(localStorage.getItem('atenis_history') || '{}');
+                return Object.keys(history).map(id => {
+                    const movie = MOVIES_DB.find(m => m.id === parseInt(id));
+                    return movie ? { ...movie, ...history[id] } : null;
+                }).filter(Boolean).sort((a, b) => b.lastWatched - a.lastWatched);
+            } catch (e) {
+                return [];
+            }
+        };
+
+        // --- UTILIDADES ---
+        const formatTime = (seconds) => {
+            if (!seconds || isNaN(seconds)) return "00:00";
+            const h = Math.floor(seconds / 3600);
+            const m = Math.floor((seconds % 3600) / 60);
+            const s = Math.floor(seconds % 60);
+            if (h > 0) return `${h}:${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
+            return `${m}:${s < 10 ? '0' : ''}${s}`;
+        };
+
+        const formatDurationText = (seconds) => {
+            if (!seconds || isNaN(seconds)) return "-- min";
+            const h = Math.floor(seconds / 3600);
+            const m = Math.floor((seconds % 3600) / 60);
+            if (h > 0) return `${h}h ${m}m`;
+            return `${m} min`;
+        };
+
+        // --- COMPONENTE: DETECTOR DE DURACIÓN REAL ---
+        const RealTimeDuration = ({ url, className = "" }) => {
+            const [duration, setDuration] = useState(null);
+
+            const handleMetadata = (e) => {
+                setDuration(e.target.duration);
+            };
+
+            return React.createElement('span', { className: className },
+                React.createElement('video', {
+                    src: url,
+                    className: "hidden",
+                    preload: "metadata",
+                    onLoadedMetadata: handleMetadata
+                }),
+                duration ? formatDurationText(duration) : "Calc..."
+            );
+        };
+
+        // --- ANIMACIONES ---
+        const LoadingSpinner = () => React.createElement('div', { className: "flex items-center justify-center h-40" },
+            React.createElement('div', { className: "relative w-16 h-16 animate-spin-slow" },
+                React.createElement('div', { className: "absolute top-0 left-1/2 -translate-x-1/2 w-4 h-4 bg-white rounded-full animate-bounce-custom", style: { animationDelay: '0s' } }),
+                React.createElement('div', { className: "absolute bottom-1 right-1 w-4 h-4 bg-white rounded-full animate-bounce-custom", style: { animationDelay: '0.2s' } }),
+                React.createElement('div', { className: "absolute bottom-1 left-1 w-4 h-4 bg-white rounded-full animate-bounce-custom", style: { animationDelay: '0.4s' } })
+            )
+        );
+
+        const IntroAnimation = ({ onComplete }) => {
+            useEffect(() => {
+                const timer = setTimeout(onComplete, 3000);
+                return () => clearTimeout(timer);
+            }, [onComplete]);
+
+            return React.createElement('div', { className: "fixed inset-0 z-[60] bg-black flex items-center justify-center" },
+                React.createElement('div', { className: "text-center animate-pulse-fast" },
+                    React.createElement('h1', { className: "text-6xl font-black text-white tracking-widest uppercase" }, "ATENIS"),
+                    React.createElement('div', { className: "h-1 w-full bg-white mt-2 transform scale-x-0 animate-expand-width" })
+                )
+            );
+        };
+
+        // --- PANTALLA DE REPORTE ---
+        const ReportView = ({ movie, onClose }) => {
+            const [step, setStep] = useState('select');
+            const [reason, setReason] = useState(null);
+            
+            const options = ["Problemas de reproducción", "Audio desincronizado", "Contenido inapropiado", "Subtítulos incorrectos", "Otro problema"];
+
+            const handleSubmit = () => {
+                if(!reason) return;
+                setStep('submitting');
+                setTimeout(() => setStep('success'), 2000);
+            };
+
+            return React.createElement('div', { className: "fixed inset-0 z-[80] bg-neutral-900 animate-slide-up flex flex-col font-sans" },
+                // Header
+                React.createElement('div', { className: "px-6 pt-12 pb-4 border-b border-gray-800 flex items-center gap-4 bg-neutral-900 sticky top-0" },
+                    React.createElement('button', { onClick: onClose, className: "p-2 -ml-2 hover:bg-gray-800 rounded-full transition-colors" },
+                        React.createElement(X, { size: 24, className: "text-white" })
+                    ),
+                    React.createElement('h2', { className: "text-xl font-bold text-white" }, "Reportar problema")
+                ),
+                // Content
+                React.createElement('div', { className: "flex-1 overflow-y-auto px-6 pt-6" },
+                    step === 'select' && React.createElement(React.Fragment, null,
+                        React.createElement('p', { className: "text-gray-400 text-sm font-bold mb-6 uppercase tracking-wider" },
+                            "Selecciona una infracción para: ", React.createElement('span', { className: "text-white" }, movie.title)
+                        ),
+                        React.createElement('div', { className: "space-y-3" },
+                            options.map(opt => 
+                                React.createElement('div', {
+                                    key: opt,
+                                    onClick: () => setReason(opt),
+                                    className: `p-4 rounded-xl border-2 cursor-pointer transition-all flex justify-between items-center ${reason === opt ? 'border-white bg-gray-800' : 'border-gray-800 bg-transparent hover:border-gray-700'}`
+                                },
+                                    React.createElement('span', { className: "text-white font-bold" }, opt),
+                                    reason === opt && React.createElement('div', { className: "w-4 h-4 bg-white rounded-full shadow-[0_0_10px_white]" })
+                                )
+                            )
+                        )
+                    ),
+                    step === 'submitting' && React.createElement('div', { className: "flex flex-col items-center justify-center h-full pb-20" },
+                        React.createElement(LoadingSpinner),
+                        React.createElement('p', { className: "text-gray-400 font-bold mt-4 animate-pulse" }, "Enviando reporte...")
+                    ),
+                    step === 'success' && React.createElement('div', { className: "flex flex-col items-center justify-center h-full pb-20 text-center animate-fade-in" },
+                        React.createElement('div', { className: "w-20 h-20 bg-green-500 rounded-full flex items-center justify-center mb-6 shadow-lg shadow-green-900/50" },
+                            React.createElement(CheckCircle, { size: 40, className: "text-black" })
+                        ),
+                        React.createElement('h3', { className: "text-2xl font-black text-white mb-2" }, "¡Reporte Enviado!"),
+                        React.createElement('p', { className: "text-gray-400 max-w-xs" },
+                            `Tu reporte sobre "${movie.title}" será revisado.`
+                        ),
+                        React.createElement('button', {
+                            onClick: onClose,
+                            className: "mt-8 bg-gray-800 text-white font-bold py-3 px-8 rounded-full hover:bg-gray-700 transition-colors"
+                        }, "Entendido")
+                    )
+                ),
+                // Footer
+                step === 'select' && React.createElement('div', { className: "p-6 border-t border-gray-800 bg-neutral-900 safe-area-bottom" },
+                    React.createElement('button', {
+                        onClick: handleSubmit,
+                        disabled: !reason,
+                        className: `w-full py-4 rounded-xl font-black text-lg flex items-center justify-center gap-2 transition-all ${reason ? 'bg-white text-black hover:bg-gray-200 shadow-lg' : 'bg-gray-800 text-gray-500 cursor-not-allowed'}`
+                    }, "Enviar Reporte")
+                )
+            );
+        };
+
+        // --- REPRODUCTOR ---
+        const CustomVideoPlayer = ({ movie, onClose }) => {
+            const videoRef = useRef(null);
+            const progressBarRef = useRef(null);
+            const [isPlaying, setIsPlaying] = useState(true);
+            const [progress, setProgress] = useState(0);
+            const [currentTime, setCurrentTime] = useState(0);
+            const [duration, setDuration] = useState(0);
+            const [showControls, setShowControls] = useState(true);
+
+            useEffect(() => {
+                const saved = getProgress(movie.id);
+                if(saved.time > 0 && videoRef.current) {
+                    videoRef.current.currentTime = saved.time;
+                }
+            }, []);
+
+            useEffect(() => {
+                let timeout;
+                if (showControls && isPlaying) {
+                    timeout = setTimeout(() => setShowControls(false), 3000);
+                }
+                return () => clearTimeout(timeout);
+            }, [showControls, isPlaying]);
+
+            const togglePlay = () => {
+                if (videoRef.current) {
+                    if (isPlaying) videoRef.current.pause();
+                    else videoRef.current.play();
+                    setIsPlaying(!isPlaying);
+                    setShowControls(true);
+                }
+            };
+
+            const handleTimeUpdate = () => {
+                if (videoRef.current) {
+                    const current = videoRef.current.currentTime;
+                    const total = videoRef.current.duration;
+                    setCurrentTime(current);
+                    setDuration(total);
+                    if(total > 0) {
+                        setProgress((current / total) * 100);
+                        saveProgress(movie.id, current, total);
+                    }
+                }
+            };
+
+            const handleSeek = (e) => {
+                if (progressBarRef.current && videoRef.current && duration > 0) {
+                    const rect = progressBarRef.current.getBoundingClientRect();
+                    const pos = (e.clientX - rect.left) / rect.width;
+                    videoRef.current.currentTime = pos * duration;
+                }
+            };
+
+            return React.createElement('div', { className: "fixed inset-0 z-[70] bg-black flex flex-col justify-center animate-fade-in" },
+                React.createElement('div', { 
+                    className: "relative w-full h-full bg-black group flex items-center",
+                    onMouseMove: () => setShowControls(true),
+                    onClick: () => setShowControls(!showControls)
+                },
+                    React.createElement('video', {
+                        ref: videoRef,
+                        src: movie.videoUrl,
+                        className: "w-full h-full object-contain",
+                        autoPlay: true,
+                        playsInline: true,
+                        onTimeUpdate: handleTimeUpdate,
+                        onEnded: onClose
+                    }),
+                    React.createElement('div', { className: `absolute inset-0 bg-gradient-to-b from-black/60 via-transparent to-black/80 flex flex-col justify-between p-6 transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0'}` },
+                        // Top Bar
+                        React.createElement('div', { className: "flex justify-between items-center" },
+                            React.createElement('button', { onClick: (e) => { e.stopPropagation(); onClose(); }, className: "text-white p-2 bg-white/10 rounded-full backdrop-blur-md hover:bg-white/20 transition-colors" },
+                                React.createElement(ChevronLeft, { size: 28 })
+                            ),
+                            React.createElement('span', { className: "text-white font-bold text-sm bg-black/40 px-4 py-1.5 rounded-full uppercase tracking-wider backdrop-blur-md border border-white/10" }, movie.title),
+                            React.createElement('div', { className: "w-10" })
+                        ),
+                        // Center Play Button
+                        React.createElement('div', { className: "absolute inset-0 flex items-center justify-center pointer-events-none" },
+                            !isPlaying && React.createElement('div', { className: "bg-black/40 p-6 rounded-full backdrop-blur-md border border-white/10 shadow-2xl" },
+                                React.createElement(Play, { size: 48, fill: "white", className: "text-white ml-2" })
+                            )
+                        ),
+                        // Bottom Controls
+                        React.createElement('div', { className: "flex flex-col gap-4 pb-4", onClick: (e) => e.stopPropagation() },
+                            // Progress Bar
+                            React.createElement('div', { 
+                                ref: progressBarRef,
+                                className: "w-full h-2 bg-white/20 rounded-full cursor-pointer relative group/bar hover:h-3 transition-all",
+                                onClick: handleSeek
+                            },
+                                React.createElement('div', { className: "h-full bg-white rounded-full relative", style: { width: `${progress}%` } },
+                                    React.createElement('div', { className: "absolute right-0 top-1/2 -translate-y-1/2 w-4 h-4 bg-white rounded-full shadow-lg scale-0 group-hover/bar:scale-125 transition-transform" })
+                                )
+                            ),
+                            // Buttons
+                            React.createElement('div', { className: "flex justify-between items-center text-white px-1" },
+                                React.createElement('div', { className: "flex items-center gap-6" },
+                                    React.createElement('button', { onClick: togglePlay, className: "hover:text-gray-300 transition-colors" },
+                                        isPlaying ? React.createElement(Pause, { size: 32, fill: "white" }) : React.createElement(Play, { size: 32, fill: "white" })
+                                    ),
+                                    React.createElement('button', { onClick: () => { if(videoRef.current) videoRef.current.currentTime -= 10; }, className: "hover:text-gray-300 transition-colors" },
+                                        React.createElement(RotateCcw, { size: 28 })
+                                    ),
+                                    React.createElement('span', { className: "text-sm font-mono font-bold opacity-90 tracking-wider" },
+                                        `${formatTime(currentTime)} / ${formatTime(duration)}`
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            );
+        };
+
+        // --- VISTA DETALLE ---
+        const MovieDetailView = ({ movie, onPlay, onBack, onReport }) => {
+            return React.createElement('div', { className: "fixed inset-0 z-50 bg-neutral-900 animate-slide-up overflow-y-auto font-sans" },
+                React.createElement('div', { className: "relative" },
+                    React.createElement('button', { onClick: onBack, className: "absolute top-4 left-4 z-20 w-10 h-10 bg-white rounded-full flex items-center justify-center text-black shadow-lg active:scale-90 transition-transform" },
+                        React.createElement(ArrowLeft, { size: 20, strokeWidth: 3 })
+                    ),
+                    React.createElement('div', { className: "w-full h-72 bg-black relative" },
+                        React.createElement('img', { src: movie.image, className: "w-full h-full object-cover opacity-80" }),
+                        React.createElement('div', { className: "absolute inset-0 bg-gradient-to-t from-neutral-900 to-transparent" })
+                    )
+                ),
+                React.createElement('div', { className: "bg-neutral-900 px-6 -mt-12 relative z-10" },
+                    React.createElement('h1', { className: "text-4xl font-black text-white mb-3 tracking-tight" }, movie.title),
+                    React.createElement('div', { className: "flex items-center gap-3 text-gray-400 text-sm font-bold mb-8" },
+                        React.createElement('span', { className: "bg-gray-800 text-white px-2 py-1 rounded text-xs tracking-wide" }, "PELÍCULA"),
+                        React.createElement('span', null, "•"),
+                        React.createElement('span', null, movie.category),
+                        React.createElement('span', null, "•"),
+                        React.createElement('span', null, movie.year)
+                    ),
+                    React.createElement('button', { 
+                        onClick: onPlay,
+                        className: "w-full bg-white text-black font-black py-4 rounded-xl text-lg flex items-center justify-center gap-3 shadow-lg active:scale-[0.98] transition-all mb-6"
+                    }, 
+                        React.createElement(Play, { size: 24, fill: "black" }), "VER AHORA"
+                    ),
+                    React.createElement('div', { className: "bg-gray-800/50 p-5 rounded-xl border border-gray-800 mb-8" },
+                        React.createElement('h3', { className: "text-white font-bold text-xs uppercase mb-2 text-gray-400 tracking-wider" }, "Sinopsis"),
+                        React.createElement('p', { className: "text-gray-200 leading-relaxed font-medium text-sm" }, movie.description)
+                    ),
+                    React.createElement('div', { className: "grid grid-cols-2 gap-4 mb-8" },
+                        React.createElement('div', { className: "bg-gray-800 p-4 rounded-xl border-l-4 border-yellow-500" },
+                            React.createElement('div', { className: "flex items-center gap-2 mb-1" },
+                                React.createElement(Star, { className: "text-yellow-500", size: 16, fill: "currentColor" }),
+                                React.createElement('span', { className: "text-gray-400 text-xs font-bold uppercase" }, "Rating")
+                            ),
+                            React.createElement('span', { className: "text-white font-bold text-2xl" }, movie.rating)
+                        ),
+                        React.createElement('div', { className: "bg-gray-800 p-4 rounded-xl border-l-4 border-blue-500" },
+                            React.createElement('div', { className: "flex items-center gap-2 mb-1" },
+                                React.createElement(Clock, { className: "text-blue-500", size: 16 }),
+                                React.createElement('span', { className: "text-gray-400 text-xs font-bold uppercase" }, "Duración")
+                            ),
+                            React.createElement('div', { className: "text-white font-bold text-xl" },
+                                React.createElement(RealTimeDuration, { url: movie.videoUrl })
+                            )
+                        )
+                    ),
+                    React.createElement('button', {
+                        onClick: onReport,
+                        className: "w-full flex items-center justify-center gap-2 py-4 text-gray-500 font-bold text-sm hover:text-white hover:bg-gray-800 rounded-xl transition-colors border border-transparent hover:border-gray-700"
+                    },
+                        React.createElement(AlertTriangle, { size: 16 }), "REPORTAR TÍTULO"
+                    ),
+                    React.createElement('div', { className: "h-10" })
+                )
+            );
+        };
+
+        // --- VISTAS PRINCIPALES ---
+        const HomeView = ({ onMovieClick }) => {
+            const featured = MOVIES_DB[0];
+            const history = getAllHistory();
+            const hasHistory = history.length > 0;
+
+            return React.createElement('div', { className: "pb-32 animate-fade-in bg-neutral-950 min-h-screen" },
+                // Header
+                React.createElement('header', { className: "px-6 pt-14 pb-4 bg-neutral-950 sticky top-0 z-10 border-b border-gray-900 flex justify-between items-center" },
+                    React.createElement('h1', { className: "text-3xl font-black text-white tracking-tight" }, "Atenis"),
+                    React.createElement('div', { className: "w-8 h-8 rounded-full bg-gray-800 flex items-center justify-center border border-gray-700" },
+                        React.createElement('span', { className: "text-xs font-bold text-white" }, "YO")
+                    )
+                ),
+                // CARRUSEL
+                React.createElement('div', { className: "mt-6 pl-6" },
+                    React.createElement('h2', { className: "text-white font-bold text-lg mb-4" }, "Destacados"),
+                    React.createElement('div', { className: "flex overflow-x-auto pb-6 scrollbar-hide snap-x snap-mandatory pr-6 gap-4" },
+                        // Slide 1 (Sismo - Ajustado a formato Vertical/Poster)
+                        React.createElement('div', {
+                            onClick: () => onMovieClick(featured),
+                            className: "snap-center shrink-0 w-[70vw] md:w-[300px] aspect-[2/3] bg-neutral-900 rounded-xl overflow-hidden cursor-pointer shadow-xl active:scale-[0.99] transition-transform border border-gray-800 relative group"
+                        },
+                            React.createElement('div', { className: "h-full w-full relative" },
+                                React.createElement('img', { src: featured.image, className: "w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" }),
+                                React.createElement('div', { className: "absolute top-3 left-3 bg-black text-white text-[10px] font-black px-2 py-1 uppercase tracking-widest border border-gray-700 shadow-lg" }, "Estreno"),
+                                React.createElement('div', { className: "absolute bottom-0 left-0 w-full p-4 bg-gradient-to-t from-black via-black/60 to-transparent" },
+                                    React.createElement('h3', { className: "text-2xl font-black text-white mb-1" }, featured.title),
+                                    React.createElement('div', { className: "flex items-center gap-2 text-xs font-bold text-gray-300" },
+                                        React.createElement(Clock, { size: 12 }),
+                                        React.createElement(RealTimeDuration, { url: featured.videoUrl })
+                                    )
+                                )
+                            )
+                        ),
+                        // Slide 2 (Banner Info)
+                        React.createElement('div', {
+                            className: "snap-center shrink-0 w-[70vw] md:w-[300px] aspect-[2/3] bg-gradient-to-br from-gray-800 to-black rounded-xl overflow-hidden flex flex-col justify-center items-center p-6 border border-gray-800 relative"
+                        },
+                            React.createElement(Info, { size: 40, className: "text-gray-600 mb-4" }),
+                            React.createElement('h3', { className: "text-xl font-bold text-white text-center mb-2" }, "Próximamente"),
+                            React.createElement('p', { className: "text-gray-500 text-center text-sm" }, "Nuevas películas originales llegarán muy pronto."),
+                            React.createElement('div', { className: "mt-4 px-4 py-2 bg-gray-800 rounded-full text-xs font-bold text-gray-400" }, "Atenis Originals")
+                        )
+                    )
+                ),
+                // CONTINUAR VIENDO
+                React.createElement('div', { className: "px-6 mt-4" },
+                    React.createElement('h2', { className: "text-white font-bold text-lg mb-4" }, "Continuar Viendo"),
+                    hasHistory ? React.createElement('div', { className: "space-y-4" },
+                        history.map(item => 
+                            React.createElement('div', {
+                                key: item.id,
+                                onClick: () => onMovieClick(item),
+                                className: "bg-neutral-900 rounded-xl overflow-hidden cursor-pointer flex border border-gray-800 active:bg-gray-900 transition-colors h-24"
+                            },
+                                React.createElement('div', { className: "w-24 bg-gray-800 relative flex-shrink-0" },
+                                    React.createElement('img', { src: item.image, className: "w-full h-full object-cover opacity-80" }),
+                                    React.createElement('div', { className: "absolute inset-0 flex items-center justify-center" },
+                                        React.createElement(Play, { size: 20, fill: "white", className: "text-white drop-shadow-lg" })
+                                    )
+                                ),
+                                React.createElement('div', { className: "flex-1 p-3 flex flex-col justify-center min-w-0" },
+                                    React.createElement('h4', { className: "text-white font-bold text-base mb-1 truncate" }, item.title),
+                                    React.createElement('div', { className: "flex items-center justify-between text-xs text-gray-500 mb-2 font-medium" },
+                                        React.createElement('span', null, `Restante: ${formatTime(item.duration - item.time)}`),
+                                        React.createElement('span', { className: "text-white font-bold bg-gray-800 px-1.5 rounded" }, `${Math.round(item.percentage)}%`)
+                                    ),
+                                    React.createElement('div', { className: "w-full h-1.5 bg-gray-800 rounded-full overflow-hidden" },
+                                        React.createElement('div', { className: "h-full bg-white rounded-full", style: { width: `${item.percentage}%` } })
+                                    )
+                                )
+                            )
+                        )
+                    ) : React.createElement('div', { className: "bg-neutral-900 rounded-xl p-8 text-center border border-gray-800" },
+                        React.createElement('div', { className: "w-12 h-12 bg-gray-800 rounded-full flex items-center justify-center mx-auto mb-3" },
+                            React.createElement(Clock, { size: 20, className: "text-gray-500" })
+                        ),
+                        React.createElement('p', { className: "text-gray-300 font-bold text-sm" }, "Sin actividad reciente"),
+                        React.createElement('p', { className: "text-gray-600 text-xs mt-1" }, "Tu progreso se guardará automáticamente aquí.")
+                    )
+                )
+            );
+        };
+
+        const SearchView = ({ onMovieClick }) => {
+            const [query, setQuery] = useState("");
+            const [loading, setLoading] = useState(false);
+
+            useEffect(() => {
+                if(query) {
+                    setLoading(true);
+                    const timer = setTimeout(() => setLoading(false), 1500);
+                    return () => clearTimeout(timer);
+                } else {
+                    setLoading(false);
+                }
+            }, [query]);
+
+            const filteredMovies = MOVIES_DB.filter(movie => 
+                movie.title.toLowerCase().includes(query.toLowerCase())
+            );
+
+            return React.createElement('div', { className: "bg-neutral-950 min-h-screen pb-32 animate-fade-in flex flex-col" },
+                React.createElement('div', { className: "px-6 pt-14 pb-4 bg-neutral-950 sticky top-0 z-10" },
+                    React.createElement('h2', { className: "text-3xl font-black text-white mb-6" }, "Buscar"),
+                    React.createElement('div', { className: "relative bg-neutral-900 rounded-xl transition-all focus-within:ring-2 focus-within:ring-white" },
+                        React.createElement('div', { className: "absolute left-4 top-1/2 -translate-y-1/2 text-gray-500" },
+                            React.createElement(Search, { size: 24, strokeWidth: 2.5 })
+                        ),
+                        React.createElement('input', {
+                            type: "text",
+                            placeholder: "Encuentra tu próxima historia",
+                            className: "w-full bg-transparent text-white p-4 pl-14 text-lg font-bold focus:outline-none placeholder-gray-600",
+                            value: query,
+                            onChange: (e) => setQuery(e.target.value),
+                            autoFocus: true
+                        }),
+                        query && React.createElement('button', { onClick: () => setQuery(""), className: "absolute right-4 top-1/2 -translate-y-1/2 bg-gray-700 rounded-full p-1" },
+                            React.createElement(X, { size: 14, className: "text-white" })
+                        )
+                    )
+                ),
+                React.createElement('div', { className: "flex-1 px-6 pt-4" },
+                    loading ? React.createElement(LoadingSpinner) : React.createElement(React.Fragment, null,
+                        query && filteredMovies.length === 0 && React.createElement('div', { className: "text-center text-gray-500 mt-10" },
+                            React.createElement('p', { className: "font-bold text-lg" }, "Sin coincidencias"),
+                            React.createElement('p', { className: "text-sm" }, "Prueba buscando \"Catástrofe\"")
+                        ),
+                        filteredMovies.map(movie => 
+                            React.createElement('div', {
+                                key: movie.id,
+                                onClick: () => onMovieClick(movie),
+                                className: "flex items-center p-4 bg-neutral-900 rounded-xl mb-3 cursor-pointer hover:bg-neutral-800 transition-colors border border-transparent hover:border-gray-700 group"
+                            },
+                                React.createElement('img', { src: movie.image, className: "w-16 h-12 object-cover rounded mr-4 bg-gray-800" }),
+                                React.createElement('div', { className: "flex-1" },
+                                    React.createElement('h4', { className: "text-white font-bold" }, movie.title),
+                                    React.createElement('div', { className: "flex items-center gap-2 text-xs text-gray-500 font-medium" },
+                                        React.createElement('span', { className: "uppercase tracking-wide" }, "Película"),
+                                        React.createElement('span', null, "•"),
+                                        React.createElement(RealTimeDuration, { url: movie.videoUrl })
+                                    )
+                                ),
+                                React.createElement(ChevronRight, { className: "text-gray-600 group-hover:text-white transition-colors", size: 20 })
+                            )
+                        )
+                    )
+                )
+            );
+        };
+
+        const AllMoviesView = ({ onMovieClick }) => {
+            return React.createElement('div', { className: "bg-neutral-950 min-h-screen pb-32 px-6 pt-14 animate-fade-in" },
+                React.createElement('h2', { className: "text-3xl font-black text-white mb-6" }, "Catálogo"),
+                React.createElement('div', { className: "grid grid-cols-2 gap-4" },
+                    MOVIES_DB.map(movie => 
+                        React.createElement('div', {
+                            key: movie.id,
+                            onClick: () => onMovieClick(movie),
+                            className: "bg-neutral-900 rounded-xl overflow-hidden cursor-pointer active:opacity-80 border border-gray-800"
+                        },
+                            React.createElement('div', { className: "aspect-square bg-gray-800 relative" },
+                                React.createElement('img', { src: movie.image, className: "w-full h-full object-cover" }),
+                                React.createElement('div', { className: "absolute bottom-2 right-2 bg-black/80 px-1.5 py-0.5 rounded text-[10px] font-bold text-white flex items-center gap-1 backdrop-blur-md" },
+                                    React.createElement(RealTimeDuration, { url: movie.videoUrl })
+                                )
+                            ),
+                            React.createElement('div', { className: "p-4" },
+                                React.createElement('h3', { className: "text-white font-bold text-sm truncate" }, movie.title),
+                                React.createElement('p', { className: "text-gray-500 text-xs mt-1 font-medium" }, movie.category)
+                            )
+                        )
+                    )
+                )
+            );
+        };
+
+        // --- APP MANAGER ---
+        const App = () => {
+            const [activeTab, setActiveTab] = useState('home');
+            const [selectedMovie, setSelectedMovie] = useState(null);
+            const [playState, setPlayState] = useState('details'); 
+            const [, setTick] = useState(0); 
+
+            const handleMovieClick = (movie) => {
+                setSelectedMovie(movie);
+                setPlayState('details');
+            };
+
+            const handlePlayClick = () => setPlayState('animating');
+            const handleReportClick = () => setPlayState('reporting');
+            const handleAnimationComplete = () => setPlayState('playing');
+            const handleBack = () => {
+                setSelectedMovie(null);
+                setPlayState('details');
+                setTick(t => t + 1); 
+            };
+            const handleCloseReport = () => setPlayState('details');
+
+            const NavItem = ({ icon: Icon, label, tab }) => React.createElement('button', {
+                onClick: () => setActiveTab(tab),
+                className: `flex flex-1 flex-col items-center justify-center gap-1.5 py-4 transition-all duration-300 relative ${activeTab === tab ? 'text-white' : 'text-gray-600'}`
+            },
+                React.createElement(Icon, { size: 26, strokeWidth: activeTab === tab ? 3 : 2 }),
+                React.createElement('span', { className: `text-[10px] font-bold tracking-wide uppercase ${activeTab === tab ? 'opacity-100' : 'opacity-0 h-0 overflow-hidden'}` }, label)
+            );
+
+            return React.createElement('div', { className: "bg-neutral-950 min-h-screen font-sans selection:bg-white selection:text-black overflow-hidden text-slate-200" },
+                React.createElement('main', { className: "w-full max-w-md mx-auto h-screen bg-neutral-950 relative shadow-2xl overflow-hidden" },
+                    selectedMovie ? React.createElement(React.Fragment, null,
+                        playState === 'details' && React.createElement(MovieDetailView, { movie: selectedMovie, onPlay: handlePlayClick, onReport: handleReportClick, onBack: handleBack }),
+                        playState === 'reporting' && React.createElement(ReportView, { movie: selectedMovie, onClose: handleCloseReport }),
+                        playState === 'animating' && React.createElement(IntroAnimation, { onComplete: handleAnimationComplete }),
+                        playState === 'playing' && React.createElement(CustomVideoPlayer, { movie: selectedMovie, onClose: handleBack })
+                    ) : React.createElement('div', { className: "h-full overflow-y-auto scrollbar-hide" },
+                        React.createElement('div', { className: "min-h-full" },
+                            activeTab === 'home' && React.createElement(HomeView, { onMovieClick: handleMovieClick }),
+                            activeTab === 'search' && React.createElement(SearchView, { onMovieClick: handleMovieClick }),
+                            activeTab === 'all' && React.createElement(AllMoviesView, { onMovieClick: handleMovieClick })
+                        ),
+                        React.createElement('div', { className: "fixed bottom-6 left-1/2 transform -translate-x-1/2 z-40 w-[90%] max-w-xs mx-auto bg-neutral-900 border border-gray-800 rounded-full shadow-2xl safe-area-bottom" },
+                            React.createElement('div', { className: "flex justify-around items-center px-2 py-1" },
+                                React.createElement(NavItem, { icon: Home, label: "Inicio", tab: "home" }),
+                                React.createElement(NavItem, { icon: Search, label: "Buscar", tab: "search" }),
+                                React.createElement(NavItem, { icon: List, label: "Atenis", tab: "all" })
+                            )
+                        )
+                    )
+                )
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(React.createElement(App));
+    </script>
+</body>
+</html>
+
